@@ -1,0 +1,117 @@
+import CoreGraphics
+import Foundation
+
+/// The "Kindle" display that macOS sees. It exists as long as this object lives.
+final class KindleVirtualDisplay {
+    /// Text-size choices: logical size in points (rendered at 2x, then scaled to the Kindle's 1072x1448).
+    enum TextSize: String, CaseIterable {
+        case large, medium, small
+        /// Portrait size in points; landscape swaps width and height.
+        var points: (w: Int, h: Int) {
+            switch self {
+            case .large: return (640, 864)
+            case .medium: return (720, 972)
+            case .small: return (804, 1086)
+            }
+        }
+        func points(landscape: Bool) -> (w: Int, h: Int) {
+            landscape ? (points.h, points.w) : points
+        }
+        var title: String {
+            switch self {
+            case .large: return "Large Text"
+            case .medium: return "Medium Text"
+            case .small: return "Small Text (more space)"
+            }
+        }
+    }
+
+    private let display: CGVirtualDisplay
+    let landscape: Bool
+    var displayID: CGDirectDisplayID { display.displayID }
+
+    /// macOS only allows desktop modes that match the display's physical shape, so portrait
+    /// and landscape are two different virtual displays (different serial numbers, so macOS
+    /// remembers arrangement and wallpaper separately for each).
+    init?(landscape: Bool) {
+        self.landscape = landscape
+        let desc = CGVirtualDisplayDescriptor()
+        desc.queue = DispatchQueue.main
+        desc.name = "Kindle"
+        desc.maxPixelsWide = 2172 // room for portrait and landscape modes at 2x
+        desc.maxPixelsHigh = 2172
+        desc.sizeInMillimeters = landscape ? CGSize(width: 122.6, height: 90.8) : CGSize(width: 90.8, height: 122.6) // 6" at 300 ppi
+        desc.productID = 0x4B53
+        desc.vendorID = 0x3A11
+        desc.serialNum = landscape ? 0x0002 : 0x0001
+        desc.terminationHandler = { _, _ in NSLog("KindleScreen: virtual display terminated") }
+        guard let d = CGVirtualDisplay(descriptor: desc) else { return nil }
+        display = d
+
+        let settings = CGVirtualDisplaySettings()
+        settings.hiDPI = 1
+        settings.modes = TextSize.allCases.map {
+            let p = $0.points(landscape: landscape)
+            return CGVirtualDisplayMode(width: UInt32(p.w), height: UInt32(p.h), refreshRate: 60)
+        }
+        guard d.apply(settings) else { return nil }
+    }
+
+    /// Make it a separate screen (not a mirror), to the right of the built-in display.
+    func extendBesideBuiltIn() {
+        let id = displayID
+        var ids = [CGDirectDisplayID](repeating: 0, count: 16)
+        var n: UInt32 = 0
+        CGGetOnlineDisplayList(16, &ids, &n)
+        let others = ids.prefix(Int(n)).filter { $0 != id }
+        let builtin = others.first(where: { CGDisplayIsBuiltin($0) != 0 }) ?? others.first ?? CGMainDisplayID()
+
+        var cfg: CGDisplayConfigRef?
+        CGBeginDisplayConfiguration(&cfg)
+        CGConfigureDisplayMirrorOfDisplay(cfg, id, kCGNullDirectDisplay)
+        for other in others { CGConfigureDisplayMirrorOfDisplay(cfg, other, kCGNullDirectDisplay) }
+        CGCompleteDisplayConfiguration(cfg, .forSession)
+
+        // Place it to the right of everything else, top-aligned with the built-in display.
+        let rightEdge = others.map { CGDisplayBounds($0).maxX }.max() ?? CGDisplayBounds(builtin).maxX
+        CGBeginDisplayConfiguration(&cfg)
+        CGConfigureDisplayOrigin(cfg, id, Int32(rightEdge), Int32(CGDisplayBounds(builtin).minY))
+        CGCompleteDisplayConfiguration(cfg, .forSession)
+    }
+
+    @discardableResult
+    func setTextSize(_ size: TextSize) -> Bool {
+        let opts = [kCGDisplayShowDuplicateLowResolutionModes: kCFBooleanTrue] as CFDictionary
+        let modes = (CGDisplayCopyAllDisplayModes(displayID, opts) as? [CGDisplayMode]) ?? []
+        let p = size.points(landscape: landscape)
+        guard let mode = modes.first(where: { $0.width == p.w && $0.height == p.h && $0.pixelWidth == p.w * 2 }),
+              mode.isUsableForDesktopGUI() else {
+            NSLog("KindleScreen: no usable HiDPI mode for \(p)")
+            return false
+        }
+        var cfg: CGDisplayConfigRef?
+        CGBeginDisplayConfiguration(&cfg)
+        CGConfigureDisplayWithDisplayMode(cfg, displayID, mode, nil)
+        return CGCompleteDisplayConfiguration(cfg, .forSession) == .success
+    }
+}
+
+import AppKit
+
+extension KindleVirtualDisplay {
+    /// Plain white wallpaper on this display only: busy wallpapers look muddy and ghost on e-ink.
+    func setWhiteWallpaper() {
+        let dir = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/KindleScreen")
+        let file = dir.appendingPathComponent("white.png")
+        if !FileManager.default.fileExists(atPath: file.path) {
+            try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            try? FrameStore.png([UInt8](repeating: 255, count: 64 * 64), 64, 64).write(to: file)
+        }
+        guard let screen = NSScreen.screens.first(where: {
+            ($0.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value == displayID
+        }) else { return }
+        if NSWorkspace.shared.desktopImageURL(for: screen) == file { return }
+        try? NSWorkspace.shared.setDesktopImageURL(file, for: screen,
+                                                   options: [.imageScaling: NSImageScaling.scaleAxesIndependently.rawValue])
+    }
+}

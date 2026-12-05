@@ -1,0 +1,17 @@
+# Secrets and per-machine settings: never commit
+dev/token
+kindle/macscreen/screen.conf
+kindle/macscreen/devlink.conf
+
+# Dev link traffic, logs and device reports (contain tokens and home network details)
+dev/queue/
+dev/results/
+dev/last_seen
+dev/jbcheck-*.txt
+*.log
+
+# Build output
+mac/build/
+
+.DS_Store
+__pycache__/
