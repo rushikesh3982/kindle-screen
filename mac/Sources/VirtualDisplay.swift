@@ -33,7 +33,10 @@ final class KindleVirtualDisplay {
     /// macOS only allows desktop modes that match the display's physical shape, so portrait
     /// and landscape are two different virtual displays (different serial numbers, so macOS
     /// remembers arrangement and wallpaper separately for each).
-    init?(landscape: Bool) {
+    /// `generation` changes the display's identity (its serial number). macOS remembers settings
+    /// per identity, and once (5 Dec 2026) it remembered something that stopped the landscape
+    /// display from ever switching on again; a fresh identity fixed it.
+    init?(landscape: Bool, generation: Int = 0) {
         self.landscape = landscape
         let desc = CGVirtualDisplayDescriptor()
         desc.queue = DispatchQueue.main
@@ -43,7 +46,7 @@ final class KindleVirtualDisplay {
         desc.sizeInMillimeters = landscape ? CGSize(width: 122.6, height: 90.8) : CGSize(width: 90.8, height: 122.6) // 6" at 300 ppi
         desc.productID = 0x4B53
         desc.vendorID = 0x3A11
-        desc.serialNum = landscape ? 0x0002 : 0x0001
+        desc.serialNum = UInt32((landscape ? 0x0003 : 0x0001) + 0x100 * generation)
         desc.terminationHandler = { _, _ in NSLog("KindleScreen: virtual display terminated") }
         guard let d = CGVirtualDisplay(descriptor: desc) else { return nil }
         display = d
@@ -79,6 +82,9 @@ final class KindleVirtualDisplay {
         CGCompleteDisplayConfiguration(cfg, .forSession)
     }
 
+    /// Why the last setTextSize failed (shown by the app's /status, for troubleshooting).
+    static var lastProblem = ""
+
     @discardableResult
     func setTextSize(_ size: TextSize) -> Bool {
         let opts = [kCGDisplayShowDuplicateLowResolutionModes: kCFBooleanTrue] as CFDictionary
@@ -86,7 +92,10 @@ final class KindleVirtualDisplay {
         let p = size.points(landscape: landscape)
         guard let mode = modes.first(where: { $0.width == p.w && $0.height == p.h && $0.pixelWidth == p.w * 2 }),
               mode.isUsableForDesktopGUI() else {
-            NSLog("KindleScreen: no usable HiDPI mode for \(p)")
+            KindleVirtualDisplay.lastProblem = "wanted \(p.w)x\(p.h) pts; display \(displayID) offers: " + modes.map {
+                "\($0.width)x\($0.height)/\($0.pixelWidth)x\($0.pixelHeight)\($0.isUsableForDesktopGUI() ? "" : "(unusable)")"
+            }.joined(separator: " ")
+            NSLog("KindleScreen: \(KindleVirtualDisplay.lastProblem)")
             return false
         }
         var cfg: CGDisplayConfigRef?

@@ -45,8 +45,9 @@ final class FrameStore {
         var fastMaxArea = 0.08      // updates smaller than this fraction of the screen use the fast waveform
         var cleanupDelay = 0.7      // after this much quiet, redraw fast-updated areas properly
         var fastWave = ""           // fast black/white waveform for small updates, e.g. "DU"; empty = off.
-                                    // DU was tried for typing (5 Dec 2026) and felt worse: each key
-                                    // got its own refresh and they queued up on the panel.
+                                    // Not properly tried yet: a first test (5 Dec 2026) never reached the
+                                    // Kindle (the X-Wave header wasn't sent); only its faster timing
+                                    // settings were felt, and those felt worse.
         var normalWave = "GL16"     // greyscale, non-flashing
 
         static var file: URL {
@@ -91,8 +92,9 @@ final class FrameStore {
     private var lastServe = Date.distantPast
     private var lastChange = Date.distantPast
     private var firstPending: Date?
-    private var command: String?
-    private var commandTime = Date.distantPast
+    private var session = ""                // the receiver run we last heard from
+    private var releasedSession: String?    // the run told to give the Kindle back
+    private var releasedAt = Date.distantPast
     private(set) var lastContact: Date?
 
     init() {
@@ -141,10 +143,29 @@ final class FrameStore {
         cond.lock(); needFull = true; needFlash = true; noteChange(); cond.unlock()
     }
 
-    /// Commands only count for a few seconds, so a Kindle that connects later
-    /// isn't sent back to its home screen by an old request.
-    func send(command c: String) {
-        cond.lock(); command = c; commandTime = Date(); cond.broadcast(); cond.unlock()
+    /// "Return Kindle to Normal": the receiver run that's connected now is told to stop at
+    /// every request it makes, until it does. (A one-off message could be missed, and then the
+    /// Kindle display came straight back.) A new run, started later from the Kindle, isn't affected.
+    func releaseKindle() {
+        cond.lock()
+        releasedSession = session
+        releasedAt = Date()
+        lastContact = nil
+        cond.broadcast()
+        cond.unlock()
+    }
+
+    /// The receiver said goodbye (power button): forget it now rather than after a timeout.
+    func kindleLeft(session s: String) {
+        cond.lock()
+        if s == session { lastContact = nil }
+        cond.unlock()
+    }
+
+    private func isReleased(_ s: String) -> Bool {
+        guard let r = releasedSession else { return false }
+        if Date().timeIntervalSince(releasedAt) > 300 { releasedSession = nil; return false }
+        return r == s
     }
 
     private func noteChange() {
@@ -200,21 +221,17 @@ final class FrameStore {
     // MARK: - Kindle output
 
     /// Long-poll: returns as soon as there is something for a Kindle that has drawn update `have`.
-    func next(have: Int, timeout: TimeInterval) -> Reply {
+    func next(have: Int, session s: String, timeout: TimeInterval) -> Reply {
         let deadline = Date().addingTimeInterval(timeout)
         cond.lock()
         defer { cond.unlock() }
+        if isReleased(s) { return .command("quit") }
+        session = s
         lastContact = Date()
         if have != servedSeq { needFull = true; needFlash = true } // (re)connected or missed an update
 
         while true {
-            if let c = command {
-                command = nil
-                if Date().timeIntervalSince(commandTime) < 5 {
-                    if c == "quit" { lastContact = nil }
-                    return .command(c)
-                }
-            }
+            if isReleased(s) { lastContact = nil; return .command("quit") }
             let now = Date()
             let t = tuning
             if hasFrame, let rect = needFull ? CGRect(x: 0, y: 0, width: W, height: H) : changedRect() {

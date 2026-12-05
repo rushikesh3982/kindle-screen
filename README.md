@@ -35,7 +35,9 @@ chat, notes, articles.
   - Pauses the Kindle's own interface (home screen, status bar) so it can't draw over the picture.
   - Keeps asking the Mac for updates and draws them.
   - Gives the Kindle back when you press the power button, choose "Return Kindle to Normal" on the Mac, or the Mac
-    goes away.
+    goes away. The power button is read straight from the Kindle's input device: while screen mode keeps the Kindle
+    awake, its power manager ignores the button and tells no one.
+  - Just woken up, a Kindle only reconnects Wi-Fi when asked, so the receiver asks before it starts.
   - The Kindle's firewall blocks incoming connections, so the Kindle always connects to the Mac, never the other way
     round.
 
@@ -44,7 +46,10 @@ chat, notes, articles.
 An extra display that the Kindle isn't showing would be an invisible screen on the Mac: windows, dialogs and System
 Settings could open on it where you can't see them. This happened once during development. So the app:
 - only creates the display while a Kindle is connected, and only once it has Screen Recording permission;
-- removes it about 25 s after the Kindle stops asking for updates, when capture fails, and when the app quits;
+- removes it as soon as the Kindle says goodbye (power button), about 25 s after the Kindle stops asking for updates
+  otherwise, when capture fails, and when the app quits;
+- "Return Kindle to Normal" keeps telling the Kindle to stop at each request until it does, and the display isn't
+  added again meanwhile;
 - makes every display change for the current session only (`.forSession`), never permanently;
 - always places it beside the built-in screen. macOS mirrors new displays by default; the app undoes that.
 
@@ -140,7 +145,8 @@ Tips:
 | `fastWave` | `""` (off) | Fast black-and-white waveform for small updates, e.g. `DU` |
 | `fastMaxArea`, `cleanupDelay` | 0.08, 0.7 | When `fastWave` is on: largest update it's used for (fraction of the screen), and the delay before areas drawn with it are redrawn in greyscale |
 
-`DU` for typing was tried and felt worse: each key got its own refresh and they queued up on the panel.
+`DU` for typing isn't properly tried yet. A first test (5 Dec 2026) never reached the Kindle because of a bug,
+since fixed; only its faster timing settings were felt, and those felt worse than the defaults above.
 
 ## Troubleshooting
 
@@ -148,7 +154,11 @@ Tips:
   same Wi-Fi. The Kindle searches the network for about two minutes, then gives itself back.
 - **Smudgy screen**: ▯ → **Clean Refresh**.
 - **No "Kindle" display on the Mac**: it only appears while the Kindle is in Mac Screen mode, and only with Screen
-  Recording permission. Check the status line at the top of the ▯ menu.
+  Recording permission. Check the status line at the top of the ▯ menu, or ask the app:
+  `curl "http://127.0.0.1:8766/status?t=$(cat ~/Library/Application\ Support/KindleScreen/token)"`.
+  macOS remembers settings per display identity, and once it remembered something that stopped the landscape
+  display from ever switching on. If the display never comes up, the app now switches to a fresh identity by
+  itself (up to twice), so this should fix itself.
 - **Dev link**: `python3 dev/devserver.py` on the Mac, then tap **Mac Screen - Dev Link** on the Kindle. Run
   commands with `python3 dev/kctl.py 'uname -a'`; save the Kindle's screen with `python3 dev/kshot.py out.png`. The
   dev link stops by itself after 2 hours.

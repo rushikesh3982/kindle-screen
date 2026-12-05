@@ -25,6 +25,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var timer: Timer?
 
     private let defaults = UserDefaults.standard
+    private var freshIdentityTries = 0
     private var textSize: KindleVirtualDisplay.TextSize {
         get { KindleVirtualDisplay.TextSize(rawValue: defaults.string(forKey: "textSize") ?? "") ?? .large }
         set { defaults.set(newValue.rawValue, forKey: "textSize") }
@@ -83,7 +84,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         // Ask the Kindle to go back to its normal screen, give it a moment to hear it.
-        store.send(command: "quit")
+        store.releaseKindle()
         RunLoop.current.run(until: Date().addingTimeInterval(1.5))
         removeDisplay(reason: "quitting")
         server?.stop()
@@ -137,24 +138,41 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             captureProblem = "Needs Screen Recording permission"
             return
         }
-        guard let d = KindleVirtualDisplay(landscape: orientation.isLandscape) else {
+        guard let d = KindleVirtualDisplay(landscape: orientation.isLandscape,
+                                           generation: defaults.integer(forKey: "displayGeneration")) else {
             captureProblem = "Could not create the Kindle display"
             return
         }
         display = d
         NSLog("KindleScreen: display added")
-        // Give macOS a moment to register the display before arranging it.
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [self] in
-            guard display === d else { return }
-            d.extendBesideBuiltIn()
-            if !d.setTextSize(textSize) {
-                captureProblem = "Couldn't set the Kindle display size"
-                removeDisplay(reason: "mode not available")
-                return
+        // macOS needs a moment (usually under a second, sometimes several) before it offers
+        // the new display's sizes. Keep trying for up to ~6 s.
+        func arrange(attempt: Int) {
+            DispatchQueue.main.asyncAfter(deadline: .now() + (attempt == 1 ? 1.0 : 0.5)) { [self] in
+                guard display === d else { return }
+                d.extendBesideBuiltIn()
+                if !d.setTextSize(textSize) {
+                    if attempt < 11 { arrange(attempt: attempt + 1); return }
+                    removeDisplay(reason: "mode not available")
+                    // macOS never switched the display on. Try up to twice with a fresh identity
+                    // (see KindleVirtualDisplay.init); the watchdog adds it again within a second.
+                    if freshIdentityTries < 2 {
+                        freshIdentityTries += 1
+                        defaults.set(defaults.integer(forKey: "displayGeneration") + 1, forKey: "displayGeneration")
+                        NSLog("KindleScreen: display never came up; trying a fresh identity")
+                        return
+                    }
+                    captureProblem = "Couldn't set the Kindle display size"
+                    return
+                }
+                freshIdentityTries = 0
+                if attempt > 1 { NSLog("KindleScreen: display ready after \(attempt) tries") }
+                KindleVirtualDisplay.lastProblem = "display ready after \(attempt) tries"
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { d.setWhiteWallpaper() }
+                startCapture(after: 0.8)
             }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { d.setWhiteWallpaper() }
-            startCapture(after: 0.8)
         }
+        arrange(attempt: 1)
     }
 
     private func removeDisplay(reason: String) {
@@ -173,11 +191,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         switch req.path {
         case "/frame":
             let have = Int(req.query["have"] ?? "") ?? -1
-            switch store.next(have: have, timeout: 20) {
+            switch store.next(have: have, session: req.query["s"] ?? "", timeout: 20) {
             case .update(let u):
                 return .init(status: 200, headers: [
                     "X-Seq": "\(u.seq)", "X-X": "\(u.x)", "X-Y": "\(u.y)",
-                    "X-W": "\(u.w)", "X-H": "\(u.h)", "X-Flash": u.flash ? "1" : "0",
+                    "X-W": "\(u.w)", "X-H": "\(u.h)", "X-Flash": u.flash ? "1" : "0", "X-Wave": u.wave,
                     "Content-Type": "image/png",
                 ], body: u.png)
             case .command(let c):
@@ -185,6 +203,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             case .nothing:
                 return .init(status: 204)
             }
+        case "/bye":
+            store.kindleLeft(session: req.query["s"] ?? "")
+            DispatchQueue.main.async { [self] in kindleWatchdog() } // remove the display now
+            return .init(status: 204)
+        case "/status": // for troubleshooting: what the menu's status line says
+            let text = DispatchQueue.main.sync { [self] in
+                "\(statusLine.title)\nscreen recording allowed: \(CGPreflightScreenCaptureAccess())\ndisplay: \(display != nil)\n\(KindleVirtualDisplay.lastProblem)\n"
+            }
+            return .init(status: 200, body: Data(text.utf8))
         case "/ping":
             return .init(status: 200, body: Data("ok".utf8))
         default:
@@ -339,7 +366,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc private func disconnectKindle() {
-        store.send(command: "quit")
+        store.releaseKindle()
         DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [self] in removeDisplay(reason: "returned Kindle to normal") }
     }
 
