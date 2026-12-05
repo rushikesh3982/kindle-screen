@@ -1,13 +1,14 @@
 #!/bin/sh
 # Name: Mac Screen - Dev Link
 # Author: Claude
+# Developer tool only. Tapped by mistake, it's harmless and stops by itself within 10 minutes.
 PIDFILE=/tmp/macscreen-devlink.pid
 DIAG=/mnt/us/macscreen/netcheck.txt
 . /mnt/us/macscreen/devlink.conf
 MACIP=${MAC%:*}
 
 if [ -f "$PIDFILE" ] && kill -0 "$(cat "$PIDFILE")" 2>/dev/null; then
-  echo "Dev link is already running."
+  echo "Dev link is already running (developer tool)."
 else
   start-stop-daemon -S -b -m -p "$PIDFILE" -x /bin/sh -- /mnt/us/macscreen/devlink.sh
   sleep 1
@@ -39,9 +40,6 @@ fi
   echo "== devlink.log"; tail -20 /mnt/us/macscreen/devlink.log 2>&1
 } > "$DIAG" 2>&1
 
-if ! ifconfig wlan0 2>/dev/null | grep -q 'inet addr'; then
-  echo "Wi-Fi is not connected (no IP address)."
-else
-  echo "Wi-Fi is on, but the Mac can't be reached."
-fi
-echo "Plug the Kindle into the Mac and tell Claude."
+echo "The Mac's dev server isn't answering."
+echo "This is a developer tool: if you tapped it by mistake,"
+echo "nothing to do. It stops by itself within 10 minutes."

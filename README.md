@@ -34,10 +34,12 @@ chat, notes, articles.
 - **Kindle side** (`kindle/`, shell): a script started from the Kindle's Library.
   - Pauses the Kindle's own interface (home screen, status bar) so it can't draw over the picture.
   - Keeps asking the Mac for updates and draws them.
-  - Gives the Kindle back when you press the power button, choose "Return Kindle to Normal" on the Mac, or the Mac
+  - Gives the Kindle back when you press the power button, choose "Disconnect Kindle" on the Mac, or the Mac
     goes away. The power button is read straight from the Kindle's input device: while screen mode keeps the Kindle
     awake, its power manager ignores the button and tells no one.
-  - Just woken up, a Kindle only reconnects Wi-Fi when asked, so the receiver asks before it starts.
+  - Just after waking, the Kindle can take a minute or two before it can reach the Mac, even though its internet
+    works sooner. So the receiver leaves the Kindle's own screen alone until the Mac answers, tries gently every
+    few seconds (no bursts: firing connections at the whole network made it far worse), and waits up to 5 minutes.
   - The Kindle's firewall blocks incoming connections, so the Kindle always connects to the Mac, never the other way
     round.
 
@@ -48,8 +50,15 @@ Settings could open on it where you can't see them. This happened once during de
 - only creates the display while a Kindle is connected, and only once it has Screen Recording permission;
 - removes it as soon as the Kindle says goodbye (power button), about 25 s after the Kindle stops asking for updates
   otherwise, when capture fails, and when the app quits;
-- "Return Kindle to Normal" keeps telling the Kindle to stop at each request until it does, and the display isn't
+- "Disconnect Kindle" keeps telling the Kindle to stop at each request until it does, and the display isn't
   added again meanwhile;
+- never adds, arranges or removes the display while the Mac's own screen is off or locked, nor in the first 3 s
+  after it comes back. A removal asked for meanwhile waits until the Mac is unlocked. (On 5 Dec 2026 the Mac
+  restarted after the display was added just before its screen went to sleep and removed while it was locked.)
+- keeps the Mac awake while a Kindle is connected, as screen-sharing apps do (a power assertion, visible in
+  `pmset -g assertions`). It is released when the Kindle disconnects or the app quits; no setting is changed. On
+  battery a MacBook otherwise turns its screen off after a couple of idle minutes and then sleeps, and a sleeping
+  Mac can't be reached by the Kindle;
 - makes every display change for the current session only (`.forSession`), never permanently;
 - always places it beside the built-in screen. macOS mirrors new displays by default; the app undoes that.
 
@@ -111,7 +120,9 @@ git. Eject and unplug the Kindle.
 1. On the Kindle, tap **Mac Screen - Start** in the Library. The Kindle must be on the same Wi-Fi as the Mac.
 2. On the Mac, click a window, then **Window → Move to "Kindle"**. Make it fill the Kindle with **fn ⌃ F** (or
    **Window → Move & Resize → Fill**), or drag a window off the right edge of the screen.
-3. To stop, press the Kindle's **power button**, or ▯ → **Return Kindle to Normal**.
+3. To stop, press the Kindle's **power button**, or ▯ → **Disconnect Kindle** (⌘D). Tap **Start** on the Kindle to
+   connect again. Don't use **Quit Kindle Screen** for this: it closes the app, and nothing can connect until you
+   open it again.
 
 Tips:
 - Charge the Kindle from a wall or phone charger. **Plugged into the Mac, it switches to USB-drive mode and drops
@@ -124,11 +135,11 @@ Tips:
 
 | Item | What |
 |---|---|
+| **Disconnect Kindle** (⌘D) | Gives the Kindle back its own screen; the app keeps running |
 | **Clean Refresh** (⌘R) | One full flashing refresh to clear ghosting |
 | **Orientation** | Portrait, or landscape with the power button on the left or right |
 | **Text Size** | Large, Medium, or Small (more space) |
 | **Contrast** | How hard greys are pushed towards black and white |
-| **Return Kindle to Normal** | Gives the Kindle back its own screen |
 | **Start at Login** | On by default |
 
 ### Fine-tuning
@@ -150,8 +161,15 @@ since fixed; only its faster timing settings were felt, and those felt worse tha
 
 ## Troubleshooting
 
-- **"Can't reach the Mac - looking for it..."**: make sure the app is running (▯ in the menu bar) and both are on the
-  same Wi-Fi. The Kindle searches the network for about two minutes, then gives itself back.
+- **"Still looking for your Mac... Is it awake?"**: a sleeping Mac can't be reached. Touch its keyboard or trackpad;
+  the Kindle connects by itself a little later. Just after waking, this can take a minute or two.
+- **"Waiting for your Mac... If it's locked, unlock it."**: the Mac only adds the Kindle display while its own
+  screen is on and unlocked.
+- **"Kindle Screen isn't running on your Mac"**: the app was quit (▯ → Quit Kindle Screen). Open it from
+  /Applications; the Kindle connects by itself within a few seconds. To stop the Kindle without closing the app,
+  use ▯ → **Disconnect Kindle** instead.
+- **"Can't reach the Mac - looking for it..."** during use: make sure both are on the same Wi-Fi. The Kindle keeps
+  looking for about two minutes, then gives itself back.
 - **Smudgy screen**: ▯ → **Clean Refresh**.
 - **No "Kindle" display on the Mac**: it only appears while the Kindle is in Mac Screen mode, and only with Screen
   Recording permission. Check the status line at the top of the ▯ menu, or ask the app:
@@ -161,7 +179,8 @@ since fixed; only its faster timing settings were felt, and those felt worse tha
   itself (up to twice), so this should fix itself.
 - **Dev link**: `python3 dev/devserver.py` on the Mac, then tap **Mac Screen - Dev Link** on the Kindle. Run
   commands with `python3 dev/kctl.py 'uname -a'`; save the Kindle's screen with `python3 dev/kshot.py out.png`. The
-  dev link stops by itself after 2 hours.
+  dev link stops by itself after 2 hours, or after 10 minutes without reaching the dev server (so tapping it by
+  mistake is harmless). While it runs, the Kindle stays awake and its power button won't lock it.
 
 ## Not done
 

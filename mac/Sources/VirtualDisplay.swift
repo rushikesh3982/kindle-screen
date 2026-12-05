@@ -36,10 +36,19 @@ final class KindleVirtualDisplay {
     /// `generation` changes the display's identity (its serial number). macOS remembers settings
     /// per identity, and once (5 Dec 2026) it remembered something that stopped the landscape
     /// display from ever switching on again; a fresh identity fixed it.
+    private static let callbackQueue = DispatchQueue(label: "kindlescreen.virtual-display")
+
+    /// macOS offers the display's sizes once it has fully set the display up.
+    var isReady: Bool {
+        !((CGDisplayCopyAllDisplayModes(displayID, nil) as? [CGDisplayMode]) ?? []).isEmpty
+    }
+
     init?(landscape: Bool, generation: Int = 0) {
         self.landscape = landscape
         let desc = CGVirtualDisplayDescriptor()
-        desc.queue = DispatchQueue.main
+        // Not the main queue: the app changes display settings on the main thread and macOS
+        // waits for this display's own callbacks meanwhile; on one thread that stalled the app.
+        desc.queue = KindleVirtualDisplay.callbackQueue
         desc.name = "Kindle"
         desc.maxPixelsWide = 2172 // room for portrait and landscape modes at 2x
         desc.maxPixelsHigh = 2172
@@ -69,17 +78,23 @@ final class KindleVirtualDisplay {
         let others = ids.prefix(Int(n)).filter { $0 != id }
         let builtin = others.first(where: { CGDisplayIsBuiltin($0) != 0 }) ?? others.first ?? CGMainDisplayID()
 
+        // Every change makes macOS rearrange all screens, which is slow: only change what's needed.
         var cfg: CGDisplayConfigRef?
-        CGBeginDisplayConfiguration(&cfg)
-        CGConfigureDisplayMirrorOfDisplay(cfg, id, kCGNullDirectDisplay)
-        for other in others { CGConfigureDisplayMirrorOfDisplay(cfg, other, kCGNullDirectDisplay) }
-        CGCompleteDisplayConfiguration(cfg, .forSession)
+        if CGDisplayIsInMirrorSet(id) != 0 || others.contains(where: { CGDisplayIsInMirrorSet($0) != 0 }) {
+            CGBeginDisplayConfiguration(&cfg)
+            CGConfigureDisplayMirrorOfDisplay(cfg, id, kCGNullDirectDisplay)
+            for other in others { CGConfigureDisplayMirrorOfDisplay(cfg, other, kCGNullDirectDisplay) }
+            CGCompleteDisplayConfiguration(cfg, .forSession)
+        }
 
         // Place it to the right of everything else, top-aligned with the built-in display.
         let rightEdge = others.map { CGDisplayBounds($0).maxX }.max() ?? CGDisplayBounds(builtin).maxX
-        CGBeginDisplayConfiguration(&cfg)
-        CGConfigureDisplayOrigin(cfg, id, Int32(rightEdge), Int32(CGDisplayBounds(builtin).minY))
-        CGCompleteDisplayConfiguration(cfg, .forSession)
+        let origin = CGDisplayBounds(id).origin
+        if origin.x != rightEdge || origin.y != CGDisplayBounds(builtin).minY {
+            CGBeginDisplayConfiguration(&cfg)
+            CGConfigureDisplayOrigin(cfg, id, Int32(rightEdge), Int32(CGDisplayBounds(builtin).minY))
+            CGCompleteDisplayConfiguration(cfg, .forSession)
+        }
     }
 
     /// Why the last setTextSize failed (shown by the app's /status, for troubleshooting).
@@ -97,6 +112,10 @@ final class KindleVirtualDisplay {
             }.joined(separator: " ")
             NSLog("KindleScreen: \(KindleVirtualDisplay.lastProblem)")
             return false
+        }
+        if let now = CGDisplayCopyDisplayMode(displayID), now.width == mode.width, now.height == mode.height,
+           now.pixelWidth == mode.pixelWidth {
+            return true // already set: don't make macOS rearrange the screens
         }
         var cfg: CGDisplayConfigRef?
         CGBeginDisplayConfiguration(&cfg)

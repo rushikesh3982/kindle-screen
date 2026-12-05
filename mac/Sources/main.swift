@@ -1,6 +1,7 @@
 import AppKit
 import CoreGraphics
 import Foundation
+import IOKit.pwr_mgt
 import ServiceManagement
 
 let kServerPort: UInt16 = 8766
@@ -23,6 +24,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
     private var problemSince = Date()
     private var timer: Timer?
+
+    // The Mac's own screen: on and unlocked since when (nil while it's off, asleep or locked).
+    // SAFETY: the Kindle display is never added, arranged or removed while the Mac's screen is off
+    // or locked, nor in the first seconds after it comes back. On 5 Dec 2026 the Mac restarted after
+    // the display was added just before the screen went to sleep and removed while it was locked.
+    private var screensAsleep = false
+    private var systemAsleep = false
+    private var usableSince: Date?
+    private let settleTime: TimeInterval = 3
+    private var removalPending: String?
+    private var stayAwakeID: IOPMAssertionID = 0
 
     private let defaults = UserDefaults.standard
     private var freshIdentityTries = 0
@@ -78,6 +90,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             // Capture died (e.g. permission revoked): don't leave a display nobody can see.
             DispatchQueue.main.async { self?.removeDisplay(reason: "capture stopped") }
         }
+        watchMacScreen()
         timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in self?.kindleWatchdog() }
         refreshStatus()
     }
@@ -86,7 +99,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Ask the Kindle to go back to its normal screen, give it a moment to hear it.
         store.releaseKindle()
         RunLoop.current.run(until: Date().addingTimeInterval(1.5))
-        removeDisplay(reason: "quitting")
+        removeDisplay(reason: "quitting", evenIfScreenOff: true) // it goes when the app exits anyway
+        setStayAwake(false)
         server?.stop()
     }
 
@@ -117,13 +131,98 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    // MARK: - The Mac's own screen (safety)
+
+    private func watchMacScreen() {
+        let ws = NSWorkspace.shared.notificationCenter
+        ws.addObserver(forName: NSWorkspace.screensDidSleepNotification, object: nil, queue: .main) { [weak self] _ in
+            self?.screensAsleep = true; self?.kindleWatchdog()
+        }
+        ws.addObserver(forName: NSWorkspace.screensDidWakeNotification, object: nil, queue: .main) { [weak self] _ in
+            self?.screensAsleep = false; self?.kindleWatchdog()
+        }
+        ws.addObserver(forName: NSWorkspace.willSleepNotification, object: nil, queue: .main) { [weak self] _ in
+            self?.systemAsleep = true; self?.kindleWatchdog()
+        }
+        ws.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
+            self?.systemAsleep = false; self?.kindleWatchdog()
+        }
+        let dnc = DistributedNotificationCenter.default()
+        for name in ["com.apple.screenIsLocked", "com.apple.screenIsUnlocked"] {
+            dnc.addObserver(forName: .init(name), object: nil, queue: .main) { [weak self] _ in self?.kindleWatchdog() }
+        }
+    }
+
+    /// The Mac's own screen is on, unlocked, and this user's session is the one in front.
+    private var macScreenIsOn: Bool {
+        if screensAsleep || systemAsleep { return false }
+        if CGDisplayIsAsleep(CGMainDisplayID()) != 0 { return false }
+        guard let session = CGSessionCopyCurrentDictionary() as? [String: Any] else { return false }
+        if (session["CGSSessionScreenIsLocked"] as? Bool) == true { return false }
+        if (session[kCGSessionOnConsoleKey] as? Bool) == false { return false }
+        return true
+    }
+
+    /// On and unlocked for a few seconds: safe to change displays.
+    private var macScreenSettled: Bool {
+        guard macScreenIsOn, let since = usableSince else { return false }
+        return Date().timeIntervalSince(since) >= settleTime
+    }
+
+    private func updateMacScreenState() {
+        if macScreenIsOn {
+            if usableSince == nil {
+                usableSince = Date()
+                NSLog("KindleScreen: Mac screen on and unlocked")
+            }
+        } else if usableSince != nil {
+            usableSince = nil
+            NSLog("KindleScreen: Mac screen off or locked; Kindle display changes wait until it's back")
+        }
+    }
+
+    /// Runs `work` once the Mac's screen is settled, as long as `d` is still the Kindle display.
+    private func whenMacScreenSettled(for d: KindleVirtualDisplay, _ work: @escaping () -> Void) {
+        guard display === d else { return }
+        if macScreenSettled { work(); return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in self?.whenMacScreenSettled(for: d, work) }
+    }
+
+    /// While a Kindle is showing this Mac, keep the Mac's screen from turning off (and the Mac from
+    /// sleeping) when nobody touches it, as screen-sharing apps do. Released as soon as the Kindle
+    /// disconnects or the app quits (macOS also drops it if the app exits). No setting is changed.
+    private func setStayAwake(_ on: Bool) {
+        if on && stayAwakeID == 0 {
+            var id: IOPMAssertionID = 0
+            let r = IOPMAssertionCreateWithName(kIOPMAssertionTypePreventUserIdleDisplaySleep as CFString,
+                                                IOPMAssertionLevel(kIOPMAssertionLevelOn),
+                                                "A Kindle is showing this Mac's screen" as CFString, &id)
+            if r == kIOReturnSuccess {
+                stayAwakeID = id
+                NSLog("KindleScreen: keeping the Mac awake while the Kindle is connected")
+            }
+        } else if !on && stayAwakeID != 0 {
+            IOPMAssertionRelease(stayAwakeID)
+            stayAwakeID = 0
+            NSLog("KindleScreen: the Mac can sleep normally again")
+        }
+    }
+
     private func kindleWatchdog() {
         loadTuningIfChanged()
+        updateMacScreenState()
+        setStayAwake(display != nil && kindleIsConnected)
         if captureProblem == "Needs Screen Recording permission" && CGPreflightScreenCaptureAccess() {
             captureProblem = nil
         } else if let p = captureProblem, p != "Needs Screen Recording permission",
                   Date().timeIntervalSince(problemSince) > 30 {
             captureProblem = nil // retry
+        }
+        // SAFETY: no display changes at all until the Mac's screen is on and unlocked.
+        guard macScreenSettled else { refreshStatus(); return }
+        if let reason = removalPending {
+            removalPending = nil
+            removeDisplay(reason: reason)
         }
         if kindleIsConnected {
             if display == nil && captureProblem == nil { addDisplay() }
@@ -134,6 +233,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func addDisplay() {
+        guard macScreenSettled else { return }
         guard CGPreflightScreenCaptureAccess() else {
             captureProblem = "Needs Screen Recording permission"
             return
@@ -146,13 +246,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         display = d
         NSLog("KindleScreen: display added")
         // macOS needs a moment (usually under a second, sometimes several) before it offers
-        // the new display's sizes. Keep trying for up to ~6 s.
+        // the new display's sizes. Wait for that (up to ~6 s) without touching the display
+        // settings, then arrange it once.
         func arrange(attempt: Int) {
-            DispatchQueue.main.asyncAfter(deadline: .now() + (attempt == 1 ? 1.0 : 0.5)) { [self] in
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [self] in
                 guard display === d else { return }
-                d.extendBesideBuiltIn()
-                if !d.setTextSize(textSize) {
-                    if attempt < 11 { arrange(attempt: attempt + 1); return }
+                if !d.isReady && attempt < 12 { arrange(attempt: attempt + 1); return }
+                // Arranging changes the display setup: wait while the Mac's screen is off or locked.
+                if !macScreenSettled { whenMacScreenSettled(for: d) { arrange(attempt: attempt) }; return }
+                if d.isReady { d.extendBesideBuiltIn() }
+                if !d.isReady || !d.setTextSize(textSize) {
                     removeDisplay(reason: "mode not available")
                     // macOS never switched the display on. Try up to twice with a fresh identity
                     // (see KindleVirtualDisplay.init); the watchdog adds it again within a second.
@@ -168,15 +271,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 freshIdentityTries = 0
                 if attempt > 1 { NSLog("KindleScreen: display ready after \(attempt) tries") }
                 KindleVirtualDisplay.lastProblem = "display ready after \(attempt) tries"
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { d.setWhiteWallpaper() }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [self] in whenMacScreenSettled(for: d) { d.setWhiteWallpaper() } }
                 startCapture(after: 0.8)
             }
         }
         arrange(attempt: 1)
     }
 
-    private func removeDisplay(reason: String) {
+    private func removeDisplay(reason: String, evenIfScreenOff: Bool = false) {
         guard display != nil else { return }
+        if !evenIfScreenOff && !macScreenSettled {
+            // SAFETY: not while the Mac's screen is off or locked. Stop sending pictures now;
+            // the watchdog removes the display once the screen is back on and unlocked.
+            if removalPending == nil {
+                NSLog("KindleScreen: removing display (\(reason)) once the Mac is unlocked")
+                let c = capture
+                Task { await c.stop() }
+            }
+            removalPending = reason
+            return
+        }
+        removalPending = nil
         NSLog("KindleScreen: removing display (\(reason))")
         let c = capture
         Task { await c.stop() }
@@ -209,7 +324,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return .init(status: 204)
         case "/status": // for troubleshooting: what the menu's status line says
             let text = DispatchQueue.main.sync { [self] in
-                "\(statusLine.title)\nscreen recording allowed: \(CGPreflightScreenCaptureAccess())\ndisplay: \(display != nil)\n\(KindleVirtualDisplay.lastProblem)\n"
+                "\(statusLine.title)\nscreen recording allowed: \(CGPreflightScreenCaptureAccess())\ndisplay: \(display != nil)\nmac screen on: \(macScreenIsOn), settled: \(macScreenSettled)\nkeeping mac awake: \(stayAwakeID != 0)\nremoval waiting: \(removalPending ?? "no")\n\(KindleVirtualDisplay.lastProblem)\n"
             }
             return .init(status: 200, body: Data(text.utf8))
         case "/ping":
@@ -253,6 +368,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         permissionItem.target = self
         permissionItem.isHidden = true
         menu.addItem(permissionItem)
+        // Near the top, so it's the obvious way to stop: the app keeps running, and tapping Start on the Kindle
+        // connects again straight away. (Quit closes the app, and then nothing can connect.)
+        let disconnect = NSMenuItem(title: "Disconnect Kindle", action: #selector(disconnectKindle), keyEquivalent: "d")
+        disconnect.target = self
+        menu.addItem(disconnect)
         menu.addItem(.separator())
 
         let clean = NSMenuItem(title: "Clean Refresh", action: #selector(cleanRefresh), keyEquivalent: "r")
@@ -298,10 +418,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         menu.addItem(.separator())
         loginItem.target = self
         menu.addItem(loginItem)
-        let disconnect = NSMenuItem(title: "Return Kindle to Normal", action: #selector(disconnectKindle), keyEquivalent: "")
-        disconnect.target = self
-        menu.addItem(disconnect)
+        menu.addItem(.separator())
         let quit = NSMenuItem(title: "Quit Kindle Screen", action: #selector(quit), keyEquivalent: "q")
+        quit.toolTip = "Closes this app. The Kindle can't connect until you open it again. To only disconnect the Kindle, use Disconnect Kindle."
         quit.target = self
         menu.addItem(quit)
         statusItem.menu = menu
@@ -315,6 +434,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         permissionItem.isHidden = captureProblem != "Needs Screen Recording permission"
         if let p = captureProblem {
             statusLine.title = p
+        } else if kindleIsConnected && !macScreenIsOn {
+            statusLine.title = "Kindle waiting: unlock the Mac"
         } else if let seen = store.lastContact, Date().timeIntervalSince(seen) < 30 {
             statusLine.title = "Kindle connected"
         } else {
@@ -367,7 +488,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc private func disconnectKindle() {
         store.releaseKindle()
-        DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [self] in removeDisplay(reason: "returned Kindle to normal") }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [self] in removeDisplay(reason: "disconnected the Kindle") }
     }
 
     @objc private func openPermissionSettings() {

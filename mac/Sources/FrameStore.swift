@@ -95,6 +95,7 @@ final class FrameStore {
     private var session = ""                // the receiver run we last heard from
     private var releasedSession: String?    // the run told to give the Kindle back
     private var releasedAt = Date.distantPast
+    private var goneSession: String?         // said goodbye; its last request may still be open
     private(set) var lastContact: Date?
 
     init() {
@@ -143,7 +144,7 @@ final class FrameStore {
         cond.lock(); needFull = true; needFlash = true; noteChange(); cond.unlock()
     }
 
-    /// "Return Kindle to Normal": the receiver run that's connected now is told to stop at
+    /// "Disconnect Kindle": the receiver run that's connected now is told to stop at
     /// every request it makes, until it does. (A one-off message could be missed, and then the
     /// Kindle display came straight back.) A new run, started later from the Kindle, isn't affected.
     func releaseKindle() {
@@ -159,6 +160,8 @@ final class FrameStore {
     func kindleLeft(session s: String) {
         cond.lock()
         if s == session { lastContact = nil }
+        goneSession = s
+        cond.broadcast() // end its request that may still be waiting here
         cond.unlock()
     }
 
@@ -226,12 +229,14 @@ final class FrameStore {
         cond.lock()
         defer { cond.unlock() }
         if isReleased(s) { return .command("quit") }
+        if s == goneSession { return .nothing }
         session = s
         lastContact = Date()
         if have != servedSeq { needFull = true; needFlash = true } // (re)connected or missed an update
 
         while true {
             if isReleased(s) { lastContact = nil; return .command("quit") }
+            if s == goneSession { return .nothing }
             let now = Date()
             let t = tuning
             if hasFrame, let rect = needFull ? CGRect(x: 0, y: 0, width: W, height: H) : changedRect() {
@@ -260,7 +265,7 @@ final class FrameStore {
                     cond.wait(until: deadline)
                 }
             }
-            lastContact = Date()
+            if s != goneSession { lastContact = Date() }
         }
     }
 

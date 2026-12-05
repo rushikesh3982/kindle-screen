@@ -11,7 +11,7 @@ swiftc -swift-version 5 -O \
   Sources/VirtualDisplay.swift Sources/Capture.swift Sources/FrameStore.swift \
   Sources/HTTPServer.swift Sources/main.swift \
   -framework AppKit -framework CoreGraphics -framework ScreenCaptureKit \
-  -framework Network -framework ImageIO -framework Security -framework ServiceManagement \
+  -framework Network -framework ImageIO -framework Security -framework ServiceManagement -framework IOKit \
   -o "$APP/Contents/MacOS/KindleScreen"
 
 cat > "$APP/Contents/Info.plist" <<'EOF'
