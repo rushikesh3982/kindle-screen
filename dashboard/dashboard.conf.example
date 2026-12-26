@@ -1,0 +1,24 @@
+# Kindle dashboard settings. Copy to dashboard.conf and change to your place.
+# Find latitude and longitude on any map (right-click a spot in Google Maps shows them).
+# The city name only appears in the log; the screen doesn't show it.
+
+city = Mumbai
+latitude = 19.0760
+longitude = 72.8777
+# Your offset from UTC: +05:30 for India.
+utc_offset = +05:30
+
+# Minutes between weather and air-quality updates (at least 15).
+weather_minutes = 60
+
+# Where the power button is when the Kindle stands on its side: left or right.
+power_button = left
+
+# Below this battery percent (and not charging) the dashboard ends and the Kindle goes back to normal.
+low_battery = 10
+
+# Fonts. Leave these out for the built-in Outfit. To try another typeface, copy its
+# .ttf or .otf files into the dashboard folder on the Kindle and name them here:
+# font_light = fonts/Jost-Light.ttf
+# font_regular = fonts/Jost-Regular.ttf
+# font_medium = fonts/Jost-Medium.ttf

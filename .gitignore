@@ -15,3 +15,8 @@ mac/build/
 
 .DS_Store
 __pycache__/
+
+# Dashboard: your place, and build output
+dashboard/dashboard.conf
+dashboard/cacerts.pem
+dashboard/build/
