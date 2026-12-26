@@ -15,7 +15,7 @@ fi
 [ -x build/dashboard ] || ./build.sh
 mkdir -p "$KINDLE/dashboard/fonts"
 cp build/dashboard dashboard.conf ../kindle/dashboard/dashboard.sh "$KINDLE/dashboard/"
-cp fonts/OFL.txt "$KINDLE/dashboard/fonts/"
+cp fonts/* "$KINDLE/dashboard/fonts/"
 cp ../kindle/documents/dashboard-start.sh "$KINDLE/documents/"
 sync
 echo "Installed. Eject the Kindle, unplug it (or put it on a wall charger), then tap \"Dashboard\" in its Library."

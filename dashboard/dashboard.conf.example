@@ -17,8 +17,9 @@ power_button = left
 # Below this battery percent (and not charging) the dashboard ends and the Kindle goes back to normal.
 low_battery = 10
 
-# Fonts. Leave these out for the built-in Outfit. To try another typeface, copy its
-# .ttf or .otf files into the dashboard folder on the Kindle and name them here:
+# Fonts. Leave these out for the built-in Outfit. To try another typeface, put its
+# .ttf or .otf files in dashboard/fonts and name them here (relative to this file);
+# install.sh copies them to the Kindle:
 # font_light = fonts/Jost-Light.ttf
 # font_regular = fonts/Jost-Regular.ttf
 # font_medium = fonts/Jost-Medium.ttf

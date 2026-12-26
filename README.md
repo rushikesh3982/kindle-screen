@@ -4,6 +4,9 @@ Turns a jailbroken **Kindle Paperwhite** into a **wireless second screen for a M
 extra display called "Kindle". Drag windows onto it, and the Kindle shows them in e-ink: docs and PDFs, a terminal,
 chat, notes, articles.
 
+The same Kindle can also be a **[clock and weather dashboard](#dashboard)** on its own: a big clock, this month's
+calendar, the weather and the air quality, with no Mac needed.
+
 **Status (5 Dec 2026): working and in daily use.**
 - Tested on a Kindle Paperwhite 3 (7th gen, firmware 5.16.2.1.1, jailbroken with WinterBreak) and a MacBook on
   macOS 26.7.
@@ -71,8 +74,11 @@ Settings could open on it where you can't see them. This happened once during de
 | `mac/make-signing-cert.sh` | One-time: creates the local code-signing certificate `build.sh` signs with |
 | `mac/probe/`, `mac/tools/` | Small tools used while developing (list display modes, set a white wallpaper) |
 | `kindle/macscreen/receiver.sh` | The Kindle side: finds the Mac, pauses the Kindle's interface, draws updates |
-| `kindle/documents/*.sh` | Items in the Kindle's Library: **Mac Screen - Start** and **Mac Screen - Dev Link** |
+| `kindle/documents/macscreen-*.sh` | Items in the Kindle's Library: **Mac Screen - Start** and **Mac Screen - Dev Link** |
 | `kindle/install.sh` | Copies the Kindle side onto a Kindle plugged in by USB and writes its settings |
+| `dashboard/` | The dashboard: one Go program (layout, weather, the live loop), its build and install scripts, and the Outfit font |
+| `kindle/dashboard/dashboard.sh` | Runs the dashboard on the Kindle: pauses the Kindle's interface, gives it back on the power button |
+| `kindle/documents/dashboard-start.sh` | The **Dashboard** item in the Kindle's Library |
 | `dev/` | Dev link: run shell commands on the Kindle from the Mac over Wi-Fi (`kctl.py`), grab its screen (`kshot.py`) |
 
 ## Setting it up
@@ -182,13 +188,65 @@ since fixed; only its faster timing settings were felt, and those felt worse tha
   dev link stops by itself after 2 hours, or after 10 minutes without reaching the dev server (so tapping it by
   mistake is harmless). While it runs, the Kindle stays awake and its power button won't lock it.
 
+## Dashboard
+
+![The dashboard, as the Kindle shows it on its side](docs/dashboard.png)
+
+Stand the Kindle on its side on a charger and it becomes a clock you can read across a room. It runs on the Kindle
+alone and only needs Wi-Fi.
+
+- **What it shows:** the battery, a big 12-hour clock, the month and a Monday-first calendar with today in a solid
+  circle, the current weather with an icon, and the air quality on India's national AQI scale with its category
+  (GOOD … SEVERE). Black on white only: greys read badly from a distance on e-ink.
+- **Where the data comes from:** [Open-Meteo](https://open-meteo.com/), free and without a key: the current weather,
+  and PM2.5 and PM10 for the last 24 hours. The AQI is worked out from those with India's CPCB breakpoints, so it's a
+  model estimate and can differ from a nearby monitoring station. It's fetched every hour. If the internet drops,
+  the last good reading stays on screen; after 12 hours without one, dashes replace it.
+- **How it draws:** the clock changes once a minute as a partial update, without a flash. One full flashing refresh
+  an hour clears e-ink ghosting.
+
+### Setting it up
+
+Needs [Go](https://go.dev/) (`brew install go`). `build.sh` uses Go 1.23 and Go downloads that version by itself:
+the Kindle runs Linux 3.0, and Go 1.24 and later need Linux 3.2.
+
+```sh
+cp dashboard/dashboard.conf.example dashboard/dashboard.conf   # then set your place and time zone
+dashboard/build.sh       # build/dashboard for the Kindle, build/dashboard-mac for previews
+dashboard/install.sh     # with the Kindle plugged in by USB
+```
+
+`dashboard.conf` holds your place, so git ignores it. Eject the Kindle, put it on a wall or phone charger, tap
+**Dashboard** in its Library and stand it with the power button on the left (`power_button = right` turns it the
+other way). Press the **power button** to go back to the Kindle's normal screen. The dashboard also gives the Kindle
+back by itself if the battery falls to 10% while it isn't charging.
+
+### Trying layouts and fonts on the Mac
+
+```sh
+dashboard/build/dashboard-mac preview -conf dashboard/dashboard.conf -o preview.png
+dashboard/build/dashboard-mac preview -conf dashboard/dashboard.conf -o busy.png \
+    -at "2027-05-31 22:58" -temp 44 -code 95 -aqi 312 -battery 7    # sample values, no internet needed
+```
+
+The [Outfit](https://github.com/Outfitio/Outfit-Fonts) typeface is built in. To use another, put its light, regular
+and medium `.ttf` or `.otf` files in `dashboard/fonts/`, name them in `dashboard.conf` (`font_light =
+fonts/Jost-Light.ttf`, and the same for `font_regular` and `font_medium`), preview, then run `dashboard/install.sh`
+to copy the fonts and settings to the Kindle. The layout sizes everything to fit the font.
+
+The log is `dashboard/dashboard.log` on the Kindle's USB drive.
+
 ## Not done
 
 - **Touch.** Tapping the Kindle doesn't click on the Mac. It isn't needed for reading and typing on the Mac's own
   keyboard, and would need a custom program on the Kindle.
 - **Charging while connected over USB** (needs USB networking instead of Wi-Fi).
+- **Dashboard on battery.** The dashboard keeps the Kindle awake, so for now it's meant for a charger. A battery mode
+  would let the Kindle sleep between minutes and wake itself with its clock alarm, with Wi-Fi only for the hourly
+  weather.
 
 ## Licence
 
 MIT, see [LICENSE](LICENSE). FBInk and the WinterBreak jailbreak are separate projects under their own licences and
-are not included here.
+are not included here. The Outfit font in `dashboard/fonts/` is under the SIL Open Font License
+([OFL.txt](dashboard/fonts/OFL.txt)).

@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -86,6 +87,12 @@ func loadConfig(path string) (Config, error) {
 		}
 		if perr != nil {
 			return c, fmt.Errorf("%s line %d (%s): %v", path, n, k, perr)
+		}
+	}
+	// Font files are found next to the settings file, so the same settings work on the Mac and the Kindle.
+	for _, f := range []*string{&c.FontLight, &c.FontRegular, &c.FontMedium} {
+		if *f != "" && !filepath.IsAbs(*f) {
+			*f = filepath.Join(filepath.Dir(path), *f)
 		}
 	}
 	if c.Lat == 0 && c.Lon == 0 {
