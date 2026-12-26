@@ -204,6 +204,9 @@ alone and only needs Wi-Fi.
   the last good reading stays on screen; after 12 hours without one, dashes replace it.
 - **How it draws:** the clock changes once a minute as a partial update, without a flash. One full flashing refresh
   an hour clears e-ink ghosting.
+- **Front light:** off while it runs. Even at brightness 0 the Kindle keeps its light at the lowest hardware level,
+  a faint glow that normally goes when it sleeps; the dashboard keeps it awake, so it sets the light fully off and
+  puts the Kindle's level back when it ends. `frontlight = keep` in `dashboard.conf` leaves the light alone.
 
 ### Setting it up
 

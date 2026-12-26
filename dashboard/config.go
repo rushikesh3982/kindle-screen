@@ -20,6 +20,7 @@ type Config struct {
 	FontMedium   string
 	PowerButton  string // where the power button is when the Kindle stands on its side: "left" or "right"
 	LowBattery   int    // below this (and not charging) the dashboard ends so the Kindle can sleep
+	Frontlight   string // "off" (fully dark while running) or "keep" (leave the Kindle's level)
 	Dir          string // folder for the log and the saved weather
 	UTCOffset    int    // the place's offset from UTC in seconds, e.g. +05:30 = 19800
 }
@@ -29,6 +30,7 @@ func defaultConfig() Config {
 		WeatherEvery: 60 * time.Minute,
 		PowerButton:  "left",
 		LowBattery:   10,
+		Frontlight:   "off",
 		Dir:          ".",
 	}
 }
@@ -77,6 +79,11 @@ func loadConfig(path string) (Config, error) {
 			c.PowerButton = v
 		case "low_battery":
 			c.LowBattery, perr = strconv.Atoi(v)
+		case "frontlight":
+			if v != "off" && v != "keep" {
+				perr = fmt.Errorf("must be off or keep")
+			}
+			c.Frontlight = v
 		case "dir":
 			c.Dir = v
 		case "utc_offset":

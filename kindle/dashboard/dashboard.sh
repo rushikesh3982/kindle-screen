@@ -32,6 +32,8 @@ finish() {
     killall -CONT $PAUSE 2>/dev/null
     lipc-set-prop com.lab126.pillow disableEnablePillow enable 2>/dev/null
     lipc-set-prop com.lab126.powerd preventScreenSaver 0
+    # The dashboard may have turned the front light fully off: put back the Kindle's level.
+    [ -n "$LIGHT" ] && [ -n "$LIGHT_WAS" ] && echo "$LIGHT_WAS" > "$LIGHT/brightness"
     $FB -q -c -f
     lipc-set-prop com.lab126.appmgrd start app://com.lab126.booklet.home 2>/dev/null
     rm -f "$PIDFILE"
@@ -41,7 +43,10 @@ finish() {
 trap 'finish signal' TERM INT HUP
 
 echo $$ > "$PIDFILE"
-log "start"
+# Remember the front light's level; finish puts it back (the Kindle doesn't by itself).
+LIGHT=$(ls -d /sys/class/backlight/* 2>/dev/null | head -n 1)
+[ -n "$LIGHT" ] && LIGHT_WAS=$(cat "$LIGHT/brightness" 2>/dev/null)
+log "start (front light level ${LIGHT_WAS:-unknown})"
 lipc-set-prop com.lab126.powerd preventScreenSaver 1
 ( wait_power_press; rm -f "$PIDFILE" ) &
 WATCHER=$!

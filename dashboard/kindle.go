@@ -90,6 +90,9 @@ func run(args []string) {
 	lastFull := time.Time{}
 	for {
 		now := time.Now().In(loc)
+		if cfg.Frontlight == "off" {
+			lightOff()
+		}
 		bat, charging := battery()
 		if bat >= 0 && bat <= cfg.LowBattery && !charging {
 			log.Printf("battery %d%% and not charging: giving the Kindle back", bat)
@@ -217,4 +220,21 @@ func ensureWifi() {
 		}
 	}
 	log.Printf("wifi: not connected after 90 s")
+}
+
+// lightOff turns the front light fully off. Even at brightness 0 in the Kindle's settings the
+// light stays at hardware level 1, a faint glow; the Kindle's own sleep hides that, but the
+// dashboard keeps it awake. Checked every minute in case the Kindle sets it again.
+// dashboard.sh saved the Kindle's level before starting and puts it back when the dashboard ends.
+func lightOff() {
+	paths, _ := filepath.Glob("/sys/class/backlight/*/brightness")
+	for _, p := range paths {
+		if b, err := os.ReadFile(p); err == nil && strings.TrimSpace(string(b)) != "0" {
+			if err := os.WriteFile(p, []byte("0"), 0o644); err != nil {
+				log.Printf("front light: %v", err)
+			} else {
+				log.Printf("front light off (was %s)", strings.TrimSpace(string(b)))
+			}
+		}
+	}
 }
